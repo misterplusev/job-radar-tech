@@ -83,10 +83,11 @@ def _ingest_supabase() -> int:
             raise RuntimeError("No providers configured")
         manifest["expected_providers"] = len(providers)
         all_jobs, failures, empty_providers = [], [], []
+        verified_sources = set()
         for provider in providers:
             label = f"{provider.source}:{provider.provider_slug}"
             started = time.monotonic()
-            receipt = {"provider": label}
+            receipt = {"provider": label, "started_at": now_iso()}
             try:
                 unresolved = 0
                 try:
@@ -113,6 +114,7 @@ def _ingest_supabase() -> int:
                 receipt.update(status="error", job_count=0, complete=False, error=safe_error(exc)[:1200])
                 print(f"  [{label}] ERROR: {type(exc).__name__}: {safe_error(exc)[:300]}", flush=True)
             receipt["seconds"] = round(time.monotonic() - started, 2)
+            receipt["finished_at"] = now_iso()
             manifest["providers"].append(receipt)
             try:
                 publish.record_run(url_base, key, label, receipt["status"], receipt["job_count"],
@@ -120,12 +122,15 @@ def _ingest_supabase() -> int:
             except Exception as exc:
                 failures.append(f"telemetry:{label}")
                 receipt["telemetry_error"] = type(exc).__name__
+            else:
+                if receipt["complete"] and receipt["job_count"] and provider.source != "amazon":
+                    verified_sources.add((provider.source, provider.provider_slug))
             save()
         manifest["collected_jobs"] = len(all_jobs)
         if not all_jobs and failures:
             raise RuntimeError("No jobs collected and at least one provider failed")
         manifest["publish"] = publish.publish(all_jobs, allow_deactivate=not failures,
-                                             empty_providers=empty_providers)
+                                             empty_providers=empty_providers, verified_sources=verified_sources)
         if failures:
             manifest["status"] = "degraded"
             raise RuntimeError(f"Partial scrape: {len(failures)} failures: " + ", ".join(failures))

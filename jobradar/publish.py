@@ -201,7 +201,8 @@ def fetch_existing_state(url_base: str, key: str, company: str) -> Dict[str, dic
             _rest(url_base, TABLE_JOBS),
             headers=_headers(key),
             params={"company": f"eq.{company}",
-                    "select": f"url,is_active,posted_at,{HASH_KEY}:source_payload->>{HASH_KEY}",
+                    "select": f"url,is_active,posted_at,ats,provider_slug:source_payload->>provider_slug,{HASH_KEY}:source_payload->>{HASH_KEY}",
+                    "order": "id.asc",
                     "limit": 1000, "offset": offset},
             timeout=120,
         )
@@ -213,6 +214,8 @@ def fetch_existing_state(url_base: str, key: str, company: str) -> Dict[str, dic
             if row.get("url"):
                 state[row["url"]] = {"is_active": bool(row.get("is_active", True)),
                                      "hash": row.get(HASH_KEY) or None,
+                                     "origin": (row.get("ats"), row.get("provider_slug") or
+                                                (row.get("source_payload") or {}).get("provider_slug")),
                                      "posted_at": row.get("posted_at") or None}
         if len(rows) < 1000:
             break
@@ -706,7 +709,19 @@ def adopt_renamed_rows(url_base: str, key: str, company: str, sources, existing:
     return renamed
 
 
-def publish(jobs, *, allow_deactivate: bool = True, empty_providers=()) -> dict:
+def closure_candidates(existing, seen, company_sources, verified_sources):
+    """During partial runs reconcile only single-source companies with known ownership.
+
+    Never close a legacy row without source identity or a company shared by two
+    searches (e.g. Amazon). The caller excludes incomplete or unlogged sources.
+    """
+    origins = set(company_sources) | {row.get("origin") for row in existing.values() if row["is_active"]}
+    if len(origins) != 1 or not origins.issubset(verified_sources):
+        return set()
+    return {url for url, row in existing.items() if row["is_active"] and url not in seen}
+
+
+def publish(jobs, *, allow_deactivate: bool = True, empty_providers=(), verified_sources=()) -> dict:
     """Full publish cycle for one scrape run: upsert -> deactivate -> announce."""
     url_base, key = supabase_env()
     totals = {"upserted": 0, "deactivated": 0, "queued_candidates": 0, "delivered": 0,
@@ -718,6 +733,8 @@ def publish(jobs, *, allow_deactivate: bool = True, empty_providers=()) -> dict:
         grouped.setdefault(job.company, []).append(job)
         companies_of.setdefault((job.source, job.provider_slug), set()).add(job.company)
 
+    totals["closure_held"] = 0
+    verified_sources = set(verified_sources)
     for company, company_jobs in grouped.items():
         existing = fetch_existing_state(url_base, key, company)
         # Only a source that reports one company can have had its rows renamed.
@@ -771,11 +788,14 @@ def publish(jobs, *, allow_deactivate: bool = True, empty_providers=()) -> dict:
         totals["touched"] += len(touch_rows)
         # Only postings that are still marked active can newly disappear.
         removed = {u for u, stored in existing.items() if stored["is_active"]} - seen
-        deactivated = deactivate(url_base, key, company, removed) if allow_deactivate else 0
+        safe = removed if allow_deactivate else closure_candidates(
+            existing, seen, {(j.source, j.provider_slug) for j in company_jobs}, verified_sources)
+        deactivated = deactivate(url_base, key, company, safe) if allow_deactivate or safe else 0
+        totals["closure_held"] += len(removed - safe)
         totals["upserted"] += len(rows)
         totals["deactivated"] += deactivated
         print(f"[PUBLISH] upserted {len(rows)} (deactivated {deactivated}) for {company}")
-        if removed and not allow_deactivate:
+        if removed - safe:
             print(f"[PUBLISH] cleanup deferred for {company}: incomplete provider run")
 
     if allow_deactivate:
