@@ -714,19 +714,20 @@ def adopt_renamed_rows(url_base: str, key: str, company: str, sources, existing:
     return renamed
 
 
-def closure_candidates(existing, seen, company_sources, verified_sources):
-    """During partial runs reconcile only single-source companies with known ownership.
-
-    Never close a legacy row without source identity or a company shared by two
-    searches (e.g. Amazon). The caller excludes incomplete or unlogged sources.
-    """
+def closure_candidates(existing, seen, company_sources, verified_sources, amazon_sources=()):
+    """A failed sibling board cannot authorize cleanup for a shared employer."""
     origins = set(company_sources) | {row.get("origin") for row in existing.values() if row["is_active"]}
-    if len(origins) != 1 or not origins.issubset(verified_sources):
+    expected = set(amazon_sources)
+    if expected and origins and all(origin and origin[0] == "amazon" for origin in origins):
+        # All queries must have actually returned rows in this exact observation.
+        if origins != expected or set(company_sources) != expected or not expected.issubset(verified_sources):
+            return set()
+    elif len(origins) != 1 or not origins.issubset(verified_sources):
         return set()
     return {url for url, row in existing.items() if row["is_active"] and url not in seen}
 
 
-def publish(jobs, *, allow_deactivate: bool = True, empty_providers=(), verified_sources=()) -> dict:
+def publish(jobs, *, allow_deactivate: bool = True, empty_providers=(), verified_sources=(), amazon_sources=()) -> dict:
     """Full publish cycle for one scrape run: upsert -> deactivate -> announce."""
     url_base, key = supabase_env()
     totals = {"upserted": 0, "deactivated": 0, "queued_candidates": 0, "delivered": 0,
@@ -803,7 +804,7 @@ def publish(jobs, *, allow_deactivate: bool = True, empty_providers=(), verified
         # Only postings that are still marked active can newly disappear.
         removed = {u for u, stored in existing.items() if stored["is_active"]} - seen
         safe = removed if allow_deactivate else closure_candidates(
-            existing, seen, {(j.source, j.provider_slug) for j in company_jobs}, verified_sources)
+            existing, seen, {(j.source, j.provider_slug) for j in company_jobs}, verified_sources, amazon_sources)
         deactivated = deactivate(url_base, key, company, safe) if allow_deactivate or safe else 0
         totals["closure_held"] += len(removed - safe)
         totals["upserted"] += len(rows)
@@ -814,6 +815,11 @@ def publish(jobs, *, allow_deactivate: bool = True, empty_providers=(), verified
 
     if allow_deactivate:
         totals["deactivated"] += retire_empty_sources(url_base, key, empty_providers)
+    else:
+        # A verified empty single-owner board has no rows to enter the loop above.
+        # Do not retire shared searches or a board whose receipt was not committed.
+        totals["deactivated"] += retire_empty_sources(url_base, key, [
+            source for source in empty_providers if source in verified_sources and source[0] != "amazon"])
     print(f"[PUBLISH] full writes: {totals['written_new']} new, {totals['written_changed']} changed, "
           f"{totals['written_backfill']} first-time hash; light refresh: {totals['touched']}")
     totals["delivered"] = notify_new_jobs([])

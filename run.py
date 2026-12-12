@@ -101,8 +101,6 @@ def _ingest_supabase() -> int:
                     receipt["detail_note"] = (f"{len(retained)} exact same-source stored titles retained; "
                                               f"{unresolved} unresolved records")
                 all_jobs.extend(jobs)
-                if not jobs and not unresolved:
-                    empty_providers.append((provider.source, provider.provider_slug))
                 if unresolved:
                     failures.append(label)
                     receipt["error"] = receipt["detail_note"]
@@ -123,8 +121,11 @@ def _ingest_supabase() -> int:
                 failures.append(f"telemetry:{label}")
                 receipt["telemetry_error"] = type(exc).__name__
             else:
-                if receipt["complete"] and receipt["job_count"] and provider.source != "amazon":
-                    verified_sources.add((provider.source, provider.provider_slug))
+                if receipt["complete"]:
+                    identity = (provider.source, provider.provider_slug)
+                    if not receipt["job_count"]:
+                        empty_providers.append(identity)
+                    verified_sources.add(identity)
             save()
         manifest["collected_jobs"] = len(all_jobs)
         if not all_jobs and failures:

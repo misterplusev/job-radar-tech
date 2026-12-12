@@ -15,3 +15,13 @@ class ScopeTests(unittest.TestCase):
         for prior in [None, ("greenhouse", "b"), ("greenhouse", None)]:
             existing = {"a": dict(is_active=True, origin=prior)}
             self.assertFalse(closure_candidates(existing, set(), {source}, {source}))
+
+    def test_amazon_requires_both_complete_queries_and_known_ownership(self):
+        one, two = ("amazon","robotics"), ("amazon","autonomy")
+        group = {one,two}
+        prior = {"old":dict(is_active=True,origin=one),"other":dict(is_active=True,origin=two)}
+        self.assertEqual(closure_candidates(prior, {"other"}, group, group, group), {"old"})
+        self.assertFalse(closure_candidates(prior, set(), group, {one}, group))
+        self.assertFalse(closure_candidates(prior, set(), {one}, group, group))
+        prior["unknown"] = dict(is_active=True, origin=None)
+        self.assertFalse(closure_candidates(prior, set(), group, group, group))
