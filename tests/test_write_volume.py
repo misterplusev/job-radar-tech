@@ -35,6 +35,31 @@ def publish_and_capture(ns, db, jobs, **kwargs):
 
 
 class WriteVolumeTests(unittest.TestCase):
+    def test_restoring_descriptions_is_bounded_and_does_not_reannounce(self):
+        ns, db = load_publisher(MODULES[0])
+        jobs = [make_job(i) for i in range(3)]
+        for job in jobs:
+            job.description = ""
+        ns["publish"](jobs)
+        n = len(db.sends)
+        for job in jobs:
+            job.description = "Verified description"
+        ns["BACKFILL_PER_RUN"] = 1
+        for waiting in (2, 1, 0):
+            totals, _ = publish_and_capture(ns, db, jobs)
+            self.assertEqual(totals["written_backfill"], 1)
+            self.assertEqual(totals["backfill_deferred"], waiting)
+        self.assertEqual(len(db.sends), n)
+        self.assertEqual(ns["publish"](jobs)["touched"], 3)
+
+    def test_date_exclusions_are_visible_in_publication_counts(self):
+        ns, db = load_publisher(MODULES[0])
+        jobs = [make_job(1), make_job(2)]
+        jobs[0].posted_at = None
+        jobs[1].posted_at = "2000-01-01"
+        counts = ns["publish"](jobs)["excluded"]
+        self.assertEqual((counts["no_date"], counts["old_or_invalid_date"]), (1, 1))
+
     def test_new_posting_is_written_in_full_with_a_content_hash(self):
         ns, db = load_publisher(MODULES[0])
         totals, rows = publish_and_capture(ns, db, [make_job(1)])

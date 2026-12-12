@@ -90,7 +90,7 @@ class CommonSenderFile(unittest.TestCase):
     send function sports teams uses. misterplusev/job-radar and misterplusev/job-radar-tech carry
     byte-identical copies. If you change it, change it in BOTH repositories and update this hash
     in BOTH guardrail files in the same commits; otherwise this test stops every scrape."""
-    COMMON_SENDER_SHA256 = 'f606a7d8a4010d7f08bdebfc3aa3e5a822d476b66aa0dbe9d42e4dfbd63996bd'
+    COMMON_SENDER_SHA256 = '2c2f5b268d25c4e13599fe23af0b220b8ace61ccb2e77c59454a2cc785f521d9'
 
     def test_sender_file_is_the_pinned_common_one(self):
         data = (ROOT / 'jobradar' / 'publish.py').read_bytes().replace(b'\r\n', b'\n')

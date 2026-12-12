@@ -394,10 +394,15 @@ def _split_relevant(jobs: List[dict]) -> tuple[List[dict], List[dict]]:
     return keep, drop
 
 
-def queue_new_jobs(url_base: str, key: str, new_jobs: List[dict]) -> int:
+def queue_new_jobs(url_base: str, key: str, new_jobs: List[dict], *, counts=None) -> int:
     """Persist intent BEFORE job upsert; conflicts preserve prior delivery state."""
     recent = [j for j in new_jobs if _is_recently_posted(j.get("posted_at"))]
+    if counts is not None:
+        counts["no_date"] += sum(not j.get("posted_at") for j in new_jobs)
+        counts["old_or_invalid_date"] += sum(bool(j.get("posted_at")) for j in new_jobs) - len(recent)
     recent, _suppressed = _split_relevant(recent)
+    if counts is not None:
+        counts["outside_domain"] += len(_suppressed)
     if DRY_RUN:
         return len(recent)
     headers = dict(_headers(key), Prefer="resolution=ignore-duplicates")
@@ -726,6 +731,8 @@ def publish(jobs, *, allow_deactivate: bool = True, empty_providers=(), verified
     url_base, key = supabase_env()
     totals = {"upserted": 0, "deactivated": 0, "queued_candidates": 0, "delivered": 0,
               "written_new": 0, "written_changed": 0, "written_backfill": 0, "touched": 0, "renamed": 0}
+    totals["excluded"] = {"no_date": 0, "old_or_invalid_date": 0, "outside_domain": 0}
+    totals["backfill_deferred"] = 0
     backfill_budget = BACKFILL_PER_RUN
     grouped: Dict[str, list] = {}
     companies_of: Dict[tuple, set] = {}
@@ -760,7 +767,7 @@ def publish(jobs, *, allow_deactivate: bool = True, empty_providers=(), verified
             row["source_payload"][HASH_KEY] = _content_hash(row)
             rows.append(row)
         new_rows = [r for r in rows if r["url"] not in existing_urls]
-        totals["queued_candidates"] += queue_new_jobs(url_base, key, new_rows)
+        totals["queued_candidates"] += queue_new_jobs(url_base, key, new_rows, counts=totals["excluded"])
         # New postings and postings whose content changed are written in full.
         # Unchanged postings only get their tracking columns refreshed.
         full_rows = list(new_rows)
@@ -770,14 +777,21 @@ def publish(jobs, *, allow_deactivate: bool = True, empty_providers=(), verified
             if row["url"] not in existing_urls:
                 continue
             stored_hash = existing[row["url"]]["hash"]
-            if FULL_REFRESH or (stored_hash and stored_hash != row["source_payload"][HASH_KEY]):
+            different = stored_hash != row["source_payload"][HASH_KEY]
+            # Restoring descriptions to a listing-only feed is a backfill, not thousands
+            # of simultaneous edits. A real title/date/location change still goes through.
+            fill = not stored_hash or (different and row.get("description") and
+                                       stored_hash == _content_hash(dict(row, description=None)))
+            if FULL_REFRESH or (different and not fill):
                 full_rows.append(row)
                 changed += 1
-            elif not stored_hash and backfill_budget > 0:
+            elif fill and backfill_budget > 0:
                 full_rows.append(row)
                 backfilled += 1
                 backfill_budget -= 1
             else:
+                if fill:
+                    totals["backfill_deferred"] += 1
                 touch_rows.append(row)
         upsert(url_base, key, [r for r in full_rows if "description" in r])
         upsert(url_base, key, [r for r in full_rows if "description" not in r])
