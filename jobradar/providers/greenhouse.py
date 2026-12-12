@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 
 from ..models import Job, clean_ws, now_iso
 from .base import Provider, http_get
+from ..observations import PartialBoard
 
 API = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
 
@@ -42,16 +43,27 @@ class GreenhouseProvider(Provider):
         # and only a complete reading may close the jobs it does not list.
         meta = data.get("meta")
         total = meta.get("total") if isinstance(meta, dict) else None
-        if isinstance(total, int) and total != len(data["jobs"]):
+        if total is not None and (type(total) is not int or total != len(data["jobs"])):
             raise ValueError(f"greenhouse reported {total} postings but listed {len(data['jobs'])}; "
                              "observation is incomplete")
         company = _board_company(data, self.slug)
         jobs: List[Job] = []
+        seen_urls, seen_ids = set(), set()
+        rejected = 0
         for j in data.get("jobs", []):
+            if not isinstance(j, dict):
+                rejected += 1
+                continue
             title = clean_ws(j.get("title"))
             j_url = j.get("absolute_url") or ""
-            if not title or not j_url:
-                raise ValueError("Posting missing title or URL; observation is incomplete")
+            ident = str(j.get("id") or "").strip()
+            if (not title or not isinstance(j_url, str) or not j_url.strip()
+                    or j_url in seen_urls or (ident and ident in seen_ids)):
+                rejected += 1
+                continue
+            seen_urls.add(j_url)
+            if ident:
+                seen_ids.add(ident)
             location = clean_ws((j.get("location") or {}).get("name"))
             desc = _strip_html(j.get("content") or "")
             jobs.append(Job(
@@ -71,6 +83,8 @@ class GreenhouseProvider(Provider):
                 posted_at=j.get("first_published") or j.get("updated_at"),
                 scraped_at=now_iso(),
             ))
+        if rejected:
+            raise PartialBoard(jobs, [], rejected)
         return jobs
 
 

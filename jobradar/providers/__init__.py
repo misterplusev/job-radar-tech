@@ -28,6 +28,8 @@ def build_providers(targets: dict) -> List[Provider]:
     seen = set()
     providers: List[Provider] = []
     for source, cls in _REGISTRY.items():
+        if not isinstance(targets.get(source, []), list):
+            raise ValueError(f"Expected list for {source}")
         for entry in targets.get(source, []):
             if isinstance(entry, dict):
                 slug = entry.get("slug") or ""
@@ -35,8 +37,8 @@ def build_providers(targets: dict) -> List[Provider]:
             else:
                 slug = entry
                 opts = {}
-            if not isinstance(slug, str) or not slug.strip() or (source, slug) in seen:
+            if not isinstance(slug, str) or not slug.strip() or slug != slug.strip() or (source, slug.casefold()) in seen:
                 raise ValueError(f"Missing or duplicate provider identity for {source}")
-            seen.add((source, slug))
+            seen.add((source, slug.casefold()))
             providers.append(cls(slug, **opts) if opts else cls(slug))
     return providers
