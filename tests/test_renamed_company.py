@@ -86,7 +86,7 @@ class RenamedCompany(unittest.TestCase):
         with mock.patch.object(publish, "_get", side_effect=table.get), \
                 mock.patch.object(publish.requests, "patch", side_effect=table.patch), \
                 mock.patch.object(publish.requests, "post", side_effect=table.post), \
-                mock.patch.object(publish, "queue_new_jobs", side_effect=lambda u, k, rows: table.queued.extend(rows) or len(rows)), \
+                mock.patch.object(publish, "queue_new_jobs", side_effect=lambda u, k, rows, *, counts=None: table.queued.extend(rows) or len(rows)), \
                 mock.patch.object(publish, "notify_new_jobs", return_value=0), \
                 mock.patch.object(publish, "supabase_env", return_value=("https://db.invalid", "k")):
             return publish.publish(jobs, **kwargs)
