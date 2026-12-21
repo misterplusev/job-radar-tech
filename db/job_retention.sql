@@ -65,9 +65,36 @@ returns trigger
 language plpgsql
 set search_path = public, pg_catalog
 as $guard$
+declare
+  feed_name text;
 begin
   if old.retention_hold then
     raise exception 'retention_hold row cannot be deleted: %.id=%', tg_table_name, old.id;
+  end if;
+  feed_name := case tg_table_name
+    when 'robotics_jobs' then 'robotics'
+    when 'tech_jobs' then 'tech'
+    when 'team_jobs' then 'teams'
+    when 'jobs' then 'sportsbook'
+    else null
+  end;
+  if feed_name is not null and exists (
+      select 1 from public.job_application_marks m
+      where m.feed = feed_name and m.job_url = old.url) then
+    raise exception 'application-marked job cannot be deleted: %.id=%', tg_table_name, old.id;
+  end if;
+  if tg_table_name = 'robotics_jobs' and exists (
+      select 1 from public.robotics_applications a where a.company = old.company and a.job_url = old.url) then
+    raise exception 'legacy application-protected job cannot be deleted: %.id=%', tg_table_name, old.id;
+  elsif tg_table_name = 'tech_jobs' and exists (
+      select 1 from public.tech_applications a where a.company = old.company and a.job_url = old.url) then
+    raise exception 'legacy application-protected job cannot be deleted: %.id=%', tg_table_name, old.id;
+  elsif tg_table_name = 'team_jobs' and exists (
+      select 1 from public.team_applications a where a.company = old.company and a.job_url = old.url) then
+    raise exception 'legacy application-protected job cannot be deleted: %.id=%', tg_table_name, old.id;
+  elsif tg_table_name = 'jobs' and exists (
+      select 1 from public.applications a where a.company = old.company and a.job_url = old.url) then
+    raise exception 'legacy application-protected job cannot be deleted: %.id=%', tg_table_name, old.id;
   end if;
   return old;
 end
