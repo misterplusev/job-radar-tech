@@ -14,6 +14,11 @@ def check(*links, rows=ROWS, state='ok', complete=True, **kw):
 
 
 class Verification(unittest.TestCase):
+    def test_msg_talent_signup_does_not_count_as_an_opening(self):
+        links=e.parse_page('<a href="/?gh_jid=921331">Join our Network</a><a href="/?gh_jid=912345">Analyst</a>',
+                           'https://www.msgrangers.com/jobs/')
+        self.assertEqual({e.posting_id(x) for x in links}-{""},{"912345"})
+
     def test_employer_sitemap_matches_only_same_domain_job_ids(self):
         xml = b"<urlset><url><loc>https://example.org/jobs/one-123456</loc></url><url><loc>https://elsewhere.org/jobs/987654</loc></url></urlset>"
         self.assertEqual(e.sitemap_links(xml, PAGE), {'https://example.org/jobs/one-123456'})
@@ -31,6 +36,8 @@ class Verification(unittest.TestCase):
             self.assertEqual(len(routes),60)
             teams = e.routes('teams')
             self.assertEqual(len(teams),152)
+            self.assertEqual(teams["official:www.msgrangers.com"][0][0],"https://www.msgrangers.com/jobs/")
+            self.assertTrue(all('/jobs/success/' not in url.lower() for rr in teams.values() for url,_ in rr))
             self.assertEqual(set(teams), {k for t in e.load('sports_teams/official_careers_registry.json')
                                           for k in t['source_keys']})
             self.assertEqual(len(e.routes('sportsbook')),24)

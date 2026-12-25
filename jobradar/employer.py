@@ -66,6 +66,12 @@ def routes(feed):
                     raise ValueError(f'Missing team route {key}')
                 for r in links:
                     page = r.get('official_page') or team['official_entry_url']
+                    # A historical route proof can start at one old posting or
+                    # another club's site. Never use its IDs as this club's list.
+                    if key.startswith("official:www.msg"):
+                        page = r['board_url']
+                    elif re.search(r'/jobs/(?:success/)?\d{4,}', urlsplit(page).path, re.I):
+                        page = team['official_entry_url']
                     out[key].add((page, r['board_url']))
     elif feed == 'sportsbook':
         for name, (page, board) in load('sportsbook/employer_pages.json').items():
@@ -152,6 +158,9 @@ def parse_page(html, url):
     soup = BeautifulSoup(html, 'html.parser')
     links = {url}
     for node in soup.select('a[href], iframe[src], script[src], [data-href]'):
+        if host(url) in ('msgknicks.com','msgrangers.com') and node.name == 'a':
+            if node.get_text(' ', strip=True).lower() in ('join our network','join our talent community'):
+                continue
         raw = node.get('href') or node.get('src') or node.get('data-href')
         if not raw:
             continue
