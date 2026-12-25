@@ -1,5 +1,10 @@
 # Tech Job Radar
 
+## Employer verification · 2026-12-25 UTC
+
+The scheduled collector checks each registered employer page and records source-specific closure authority. See the [operator guide](EMPLOYER_VERIFICATION.md) for evidence levels, cloud verification, known gaps and recovery. A successful provider request alone cannot authorize missing-job cleanup.
+
+
 **December 12, 2026 UTC.** [Status and run evidence](https://github.com/misterplusev/job-radar/blob/master/docs/job-scrapers/STATUS.md) · [Issue log](https://github.com/misterplusev/job-radar/blob/master/docs/job-scrapers/REPAIRS_20261212.md) · [Runbook](https://github.com/misterplusev/job-radar/blob/master/docs/job-scrapers/RUNBOOK.md) · [Cloud audit](https://github.com/misterplusev/job-radar/actions/workflows/jobs-audit.yml)
 
 The [December 11 21:37 UTC run](https://github.com/misterplusev/job-radar-tech/actions/runs/48881004046) collected all 16 sources and 5,572 jobs. The subsequent [release checks](https://github.com/misterplusev/job-radar-tech/actions/runs/48956253600) covered 124 tests. 120 passed and four scheduler-only tests ran in the owning job-radar repository. Duplicate IDs or repeated URLs now prevent cleanup of incomplete boards. The hosted audit reports repeated empty employer boards and the oldest pending alert. Compare the latest scheduled manifest and queue with the dated receipt. The scheduler's global health also covers three other feeds.

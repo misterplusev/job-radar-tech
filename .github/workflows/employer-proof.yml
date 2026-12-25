@@ -1,8 +1,5 @@
 name: Employer evidence (read-only)
 on:
-  push:
-    branches: [codex/employer-verification]
-    paths: [tools/employer_proof.py]
   workflow_dispatch:
 permissions:
   contents: read
