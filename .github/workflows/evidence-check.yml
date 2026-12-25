@@ -1,11 +1,16 @@
 name: Check hosted employer receipts
 on:
   workflow_dispatch:
+    inputs:
+      collector_run:
+        description: Optional prior collector run ID for a read-only recheck
+        required: false
+        type: string
   workflow_run:
     workflows: [job-radar-pipeline]
     types: [completed]
     branches: [master]
-permissions: {contents: read}
+permissions: {contents: read, actions: read}
 jobs:
   verify:
     if: github.ref == 'refs/heads/master' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'workflow_dispatch'))
@@ -21,9 +26,11 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RECHECK: ${{ inputs.collector_run }}
+          GH_TOKEN: ${{ github.token }}
           ORIGIN_RUN: ${{ github.event.workflow_run.id }}
           ORIGIN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-          ORIGIN_WORKFLOW: ${{ github.event.workflow_run.name }}
+          ORIGIN_WORKFLOW: ${{ github.event.workflow_run.path }}
           ORIGIN_RESULT: ${{ github.event.workflow_run.conclusion }}
         run: |
           python tools/record_evidence.py prepare check
