@@ -50,6 +50,8 @@ def routes(feed):
             board = page
             if kind in BOARD:
                 board = f'https://{BOARD[kind]}/{slug}'
+            if kind == 'pinpoint':
+                board = 'https://impulsespace.pinpointhq.com/postings'
             if kind == 'workday':
                 board = 'https://' + WORKDAY[slug]
             out[key].add((page, board))

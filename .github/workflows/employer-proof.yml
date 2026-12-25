@@ -9,7 +9,13 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        feed: [tech]
+    env:
+      BOSTON_EMPLOYER_SEARCH: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,11 +23,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3
-      - run: python -m jobradar.employer tech
+      - run: pip install -r requirements.txt
+      - if: matrix.feed == 'sportsbook'
+        run: pip install -r sportsbook/scripts/requirements.txt
+      - if: matrix.feed == 'teams'
+        run: pip install -r sports_teams/requirements.txt
+      - run: python tools/employer_proof.py ${{ matrix.feed }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: employer-proof
+          name: employer-proof-${{ matrix.feed }}
           path: employer-*.json
           if-no-files-found: error
