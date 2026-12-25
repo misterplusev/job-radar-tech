@@ -1,0 +1,33 @@
+name: Check hosted employer receipts
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [job-radar-pipeline]
+    types: [completed]
+    branches: [master]
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Verify evidence persistence and cooldown read access
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ORIGIN_RUN: ${{ github.event.workflow_run.id }}
+          ORIGIN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          ORIGIN_WORKFLOW: ${{ github.event.workflow_run.name }}
+          ORIGIN_RESULT: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          python tools/record_evidence.py prepare check
+          python tools/verify_evidence.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: verified-decisions, path: verified-decisions.json, retention-days: 30, if-no-files-found: error}
