@@ -1,0 +1,27 @@
+name: Employer evidence (read-only)
+on:
+  push:
+    branches: [codex/employer-verification]
+    paths: [jobradar/employer.py, config/employer_pages.json, sportsbook/employer_pages.json, .github/workflows/employer-proof.yml, tools/employer_proof.py]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 beautifulsoup4==4.14.3
+      - run: python -m jobradar.employer tech
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: employer-proof
+          path: employer-*.json
+          if-no-files-found: error

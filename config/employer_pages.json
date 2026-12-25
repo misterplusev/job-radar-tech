@@ -1,0 +1,18 @@
+{
+  "greenhouse:cloudflare": "https://www.cloudflare.com/careers/jobs/",
+  "greenhouse:stripe": "https://stripe.com/jobs/search",
+  "greenhouse:databricks": "https://www.databricks.com/company/careers/open-positions",
+  "greenhouse:coinbase": "https://www.coinbase.com/careers/positions",
+  "greenhouse:mongodb": "https://www.mongodb.com/careers/jobs",
+  "greenhouse:figma": "https://www.figma.com/careers/",
+  "greenhouse:airbnb": "https://careers.airbnb.com/positions/",
+  "greenhouse:robinhood": "https://careers.robinhood.com/",
+  "greenhouse:twilio": "https://www.twilio.com/en-us/company/jobs",
+  "greenhouse:vercel": "https://vercel.com/careers",
+  "greenhouse:instacart": "https://instacart.careers/current-openings/",
+  "greenhouse:gusto": "https://gusto.com/about/careers",
+  "greenhouse:dropbox": "https://jobs.dropbox.com/all-jobs",
+  "greenhouse:anthropic": "https://www.anthropic.com/careers/jobs",
+  "ashby:ramp": "https://ramp.com/careers",
+  "ashby:openai": "https://openai.com/careers/search/"
+}
