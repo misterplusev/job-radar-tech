@@ -1,7 +1,7 @@
 name: Jobs regression checks
 on:
   push:
-    branches: [master, codex/employer-verification, 'fix/jobs-*']
+    branches: [master, codex/employer-verification, 'fix/jobs-*', 'codex/jobs-*']
   pull_request:
     branches: [master]
 permissions:

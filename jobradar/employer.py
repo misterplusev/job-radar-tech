@@ -330,6 +330,14 @@ def summary(checks):
         'held': sorted(k for k,c in checks.items() if not c['closure_authority']),
         'route_review': sorted(k for k,c in checks.items() if c['changed']),
     }
+    import os
+    target = os.getenv('JOBRADAR_EVIDENCE_FILE')
+    if target:
+        Path(target).write_text(json.dumps(checks),encoding='utf-8')
+    result['collection_failures'] = sorted(k for k,c in checks.items() if not c.get('provider_complete',False))
+    result['inventory_holds'] = sorted(k for k,c in checks.items() if c.get('provider_complete') and not c['closure_authority'])
+    result['collection_status'] = 'degraded' if result['collection_failures'] else 'healthy'
+    result['closure_status'] = 'held' if result['held'] else 'verified'
     print('[EMPLOYER]', json.dumps(result), flush=True)
     return result
 

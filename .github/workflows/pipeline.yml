@@ -43,6 +43,13 @@ jobs:
       # Schema is NOT applied here. Running DDL and a PostgREST schema reload before
       # every scrape let a slow database block ingestion entirely (2026-11-11 outage).
       # Apply schema changes deliberately with the manual apply-schema workflow.
+      - name: Prepare cloud employer evidence and retry deadlines
+        if: github.ref == 'refs/heads/master'
+        working-directory: .
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python tools/record_evidence.py prepare tech
       - name: Scrape, reconcile, and deliver pending notifications
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -90,4 +97,11 @@ jobs:
             data/runtime/latest_manifest.json
             data/runtime/workday-http/*.jsonl
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30
+      - name: Store cloud employer evidence and retry deadlines
+        if: always() && !cancelled() && github.ref == 'refs/heads/master'
+        working-directory: .
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python tools/record_evidence.py store tech

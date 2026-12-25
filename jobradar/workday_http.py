@@ -165,6 +165,11 @@ class WorkdayHTTP:
             raise ValueError("Workday policy only accepts known read-only career requests")
         parsed = urlsplit(url)
         host = parsed.hostname.lower()
+        persistent = os.environ.get("JOBRADAR_RETRY_DIR")
+        if persistent:
+            from .workday_cooldown import retry_at, record
+            if retry_at(host):
+                raise WorkdayDeferred(f"{host}: previous employer retry deadline is still active")
         with _HOSTS_LOCK:
             state = _HOSTS.setdefault(host, {"lock": threading.Lock(), "next": 0.0, "cooldown": 0.0})
         offset = (kwargs.get("json") or {}).get("offset")
@@ -207,6 +212,11 @@ class WorkdayHTTP:
                 elapsed = self.clock() - started
                 headers = getattr(response, "headers", {}) or {}
                 retry_after = retry_after_seconds(headers.get("Retry-After"))
+                if persistent and (status in (403,429) or str(headers.get("CF-Mitigated","")).lower()=="challenge"):
+                    record(host, headers.get("Retry-After"), f"HTTP {status}")
+                    state["cooldown"] = max(state["cooldown"], self.clock()+max(3600,retry_after or 0))
+                    self.logger({**base, "status":status, "decision":"deferred","reason":"employer refusal"})
+                    raise WorkdayDeferred(f"{host}: HTTP {status} refused, retry held")
                 if status == 429 and retry_after is not None:
                     state["cooldown"] = max(state["cooldown"], self.clock() + retry_after)
                 fields = {**base, "status": status, "elapsed_ms": round(elapsed * 1000),
