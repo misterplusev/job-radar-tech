@@ -48,7 +48,7 @@ def render_dashboard(settings, store, out_path: str, limit: int = 500) -> str:
     p.parent.mkdir(parents=True, exist_ok=True)
     has_score = any(r["score"] is not None for r in rows)
     p.write_text(
-        _HTML.replace("__DATA__", json.dumps(rows))
+        _HTML.replace("__DATA__", json.dumps(rows).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
              .replace("__HAS_SCORE__", "true" if has_score else "false"),
         encoding="utf-8",
     )
@@ -82,7 +82,8 @@ const tb=document.getElementById("tb"),q=document.getElementById("q"),mn=documen
  src=document.getElementById("src"),rem=document.getElementById("remote"),cnt=document.getElementById("count");
 if(!HAS_SCORE){mn.disabled=true;mn.title="no fit scores in this module"}
 const sources=[...new Set(DATA.map(d=>d.source).filter(Boolean))].sort();
-src.innerHTML="<option value=''>all sources</option>"+sources.map(s=>`<option>${s}</option>`).join("");
+src.replaceChildren(new Option("all sources",""));
+for (const label of sources) src.add(new Option(label,label));
 function color(s){return s>=85?"#6ee7b7":s>=70?"#fcd34d":"#9aa0a6"}
 function render(){let r=DATA.filter(d=>{
  if(HAS_SCORE&&d.score!=null&&d.score<+mn.value)return false;
@@ -94,9 +95,19 @@ function render(){let r=DATA.filter(d=>{
   if(x==null)return 1;if(y==null)return -1;
   const c=(""+x).localeCompare(""+y,undefined,{numeric:true});return asc?c:-c;});
  cnt.textContent=r.length+" jobs";
- tb.innerHTML=r.map(d=>`<tr><td class=score style="color:${d.score==null?"#8a8a8a":color(d.score)}">${d.score==null?"-":d.score}</td>
- <td><a href="${d.url}" target=_blank>${d.title}</a>${d.rationale?`<div class=muted>${d.rationale}</div>`:""}</td>
- <td>${d.company}</td><td>${d.location||""}</td><td><span class=pill>${d.source||""}</span></td></tr>`).join("");}
+ tb.replaceChildren();
+ for(const d of r){
+   const row=tb.insertRow();
+   const score=row.insertCell();score.className="score";score.style.color=d.score==null?"#8a8a8a":color(d.score);score.textContent=d.score??"-";
+   const title=row.insertCell();
+   let link=null;
+   try{const u=new URL(d.url);if(["http:","https:"].includes(u.protocol))link=u.href;}catch{}
+   if(link){const a=document.createElement("a");a.href=link;a.target="_blank";a.rel="noopener noreferrer";a.textContent=d.title;title.append(a);}
+   else title.textContent=d.title;
+   if(d.rationale){const why=document.createElement("div");why.className="muted";why.textContent=d.rationale;title.append(why);}
+   row.insertCell().textContent=d.company;row.insertCell().textContent=d.location||"";
+   const badge=document.createElement("span");badge.className="pill";badge.textContent=d.source||"";row.insertCell().append(badge);
+ }}
 document.querySelectorAll("th").forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(k===sortK)asc=!asc;else{sortK=k;asc=false}render()});
 [q,mn,src,rem].forEach(el=>el.addEventListener("input",render));render();
 </script></body></html>"""

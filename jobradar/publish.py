@@ -327,7 +327,8 @@ def _is_recently_posted(posted_at: Optional[str]) -> bool:
         return False
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt >= datetime.now(timezone.utc) - timedelta(days=POSTED_DAYS_MAX)
+    now = datetime.now(timezone.utc)
+    return now - timedelta(days=POSTED_DAYS_MAX) <= dt <= now
 
 
 def _embed(job: dict) -> dict:
