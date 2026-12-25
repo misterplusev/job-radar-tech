@@ -64,8 +64,11 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python run.py render --out out/dashboard.html
+          # The legacy CLI setting name receives only the public read credential here.
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.JOBS_RENDER_PUBLISHABLE }}
+        run: |
+          test -n "$SUPABASE_SERVICE_ROLE_KEY"
+          python run.py render --out out/dashboard.html
       # One row per run in public.job_system_log: database size, rows and active rows per job table, run-log sizes,
       # sources that failed in the last 24 hours, jobs waiting for Discord. It cannot fail the run.
       - name: Log database size and table counts

@@ -15,7 +15,7 @@ import requests
 
 from .models import Job, JOB_COLUMNS, now_iso
 
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/122 Safari/537.36"
+UA = "ABET-JobRadar-Storage/1.0"
 
 # The table the deployed module schema actually creates (see db/schema_tech.sql).
 # The legacy `jobs`/`job_scores` tables below belong to the v0.1 scorer design; they
@@ -200,8 +200,9 @@ class SupabaseBackend(Storage):
         self.key = service_key
 
     def _h(self, extra: dict | None = None) -> dict:
-        h = {"apikey": self.key, "Authorization": f"Bearer {self.key}",
-             "Content-Type": "application/json", "User-Agent": UA}
+        h = {"apikey": self.key, "Content-Type": "application/json", "User-Agent": UA}
+        if not self.key.startswith(("sb_publishable_", "sb_secret_")):
+            h["Authorization"] = f"Bearer {self.key}"
         if extra:
             h.update(extra)
         return h
@@ -288,7 +289,7 @@ class SupabaseBackend(Storage):
         r = requests.get(
             f"{self.url}/rest/v1/{MODULE_JOBS_TABLE}"
             f"?select=company,title,location,url,ats,posted_at,scraped_at,is_active"
-            f"&is_active=eq.true&order=scraped_at.desc&limit={limit}",
+            f"&is_active=eq.true&retention_hold=eq.false&order=last_seen_at.desc.nullslast&limit={limit}",
             headers=self._h(), timeout=60)
         r.raise_for_status()
         rows = r.json()
