@@ -72,7 +72,7 @@ DELIVERY_MODULES = {
         "expire_old_postings": True,
     },
     # Sportsbook jobs are scraped on a Hugging Face Space, which cannot reach Discord.
-    # The Space queues rows in sportsbook_job_notifications; `run.py deliver` drains them here.
+    # GitHub Actions queues rows in sportsbook_job_notifications; `run.py deliver` drains them here.
     "sportsbook": {
         "jobs_table": "jobs", "notifications_table": "sportsbook_job_notifications",
         "runs_table": "job_scrape_runs", "label": "sportsbook", "color": 0x38BDF8,
@@ -479,6 +479,28 @@ def _ack_notifications(url_base: str, key: str, ids: List[int], state: str,
     response.raise_for_status()
 
 
+def recover_expired_leases():
+    """Only the existing serialized sportsbook delivery job calls this."""
+    if MODULE_NAME != "sportsbook" or DRY_RUN:
+        return
+    url, key = supabase_env()
+    response = requests.patch(_rest(url,TABLE_NOTIFICATIONS), headers=_headers(key),
+        params={"state":"eq.sending","lease_until":"lt."+now_iso(),"delivered_at":"is.null",
+                "discord_message_id":"is.null","select":"id"},
+        json={"state":"pending","lease_until":None,"lease_token":None,"available_at":now_iso(),
+              "last_error":"lease expired before delivery acknowledgement"}, timeout=45)
+    response.raise_for_status()
+
+
+def orphan_expired(created_at):
+    """A queued URL may race its first upsert. Keep it for two full collection cycles."""
+    try:
+        start = datetime.fromisoformat(str(created_at).replace("Z","+00:00"))
+        return start.tzinfo is not None and start < datetime.now(timezone.utc)-timedelta(hours=24)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def notify_new_jobs(new_jobs: List[dict]) -> int:
     """Drain durable pending intent, acknowledging only successful Discord chunks.
 
@@ -499,7 +521,7 @@ def notify_new_jobs(new_jobs: List[dict]) -> int:
         response = _get(_rest(url_base, TABLE_NOTIFICATIONS), headers=_headers(key),
                                 params={"state": "eq.pending", "id": f"gt.{cursor}",
                                         "order": "id.asc", "limit": 100,
-                                        "select": "id,company,job_url,payload"}, timeout=60)
+                                        "select": "id,company,job_url,payload,created_at"}, timeout=60)
         response.raise_for_status()
         pending = response.json()
         if not pending:
@@ -521,7 +543,10 @@ def notify_new_jobs(new_jobs: List[dict]) -> int:
             check.raise_for_status()
             saved = check.json()
             if not saved:
-                continue  # Preserve pending intent for a later successful ingestion.
+                if orphan_expired(item.get("created_at")):
+                    _ack_notifications(url_base,key,[item["id"]],"expired")
+                    print(f"[DISCORD] Orphan expired after 24 hours, id={item['id']}")
+                continue
             if not saved[0]["is_active"]:
                 _ack_notifications(url_base, key, [item["id"]], "inactive")
                 continue
