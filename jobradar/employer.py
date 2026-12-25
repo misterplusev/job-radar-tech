@@ -6,6 +6,7 @@ import json
 import re
 import time
 from collections import defaultdict
+from xml.etree import ElementTree
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,30 @@ WORKDAY = {
     'rockwellautomation': 'rockwellautomation.wd1.myworkdayjobs.com/External_Rockwell_Automation',
     'autostore': 'autostore.wd3.myworkdayjobs.com/autostore',
 }
+
+
+# Selected employers also publish job detail links on their own domain.
+# Only consult a public job sitemap when the corporate site itself is readable.
+SITEMAP_HOSTS = frozenset({
+    'careers.withwaymo.com', 'zipline.com', 'nuro.ai', 'motional.com', 'wing.com',
+    'stripe.com', 'databricks.com', 'mongodb.com', 'careers.airbnb.com',
+    'instacart.careers', 'prizepicks.com', 'ursamajor.com', 'epirusinc.com',
+    'skydio.com', 'robinhood.com', 'careers.robinhood.com',
+})
+
+
+def sitemap_links(data, url):
+    if b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
+        return set()
+    root = ElementTree.fromstring(data)
+    if root.tag.split('}')[-1] != 'urlset':
+        return set()
+    links = set()
+    for node in root.findall('./{*}url/{*}loc'):
+        link = (node.text or '').strip()
+        if urlsplit(link).scheme == 'https' and host(link) == host(url) and posting_id(link):
+            links.add(link)
+    return links
 
 
 def load(path):
@@ -112,7 +137,7 @@ def posting_id(url):
     for key in ('gh_jid', 'gh_job_id', 'opportunityid', 'jobid', 'job_id'):
         if key in q and re.fullmatch(r'[\w-]{4,}', q[key][0]):
             return q[key][0].lower()
-    m = re.search(r'/(?:jobs?|positions?|open-roles|careers|openings)/(?:[^/]+/)*(\d{5,})/?$', p.path, re.I)
+    m = re.search(r'/(?:jobs?|positions?|open-roles|careers|openings|job-openings)/(?:[^/]+/)*(?:[\w-]+-)?(\d{5,})/?$', p.path, re.I)
     if m:
         return m[1]
     m = re.search(r'/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:/apply|/application)?/?$', p.path, re.I)
@@ -169,6 +194,8 @@ def request_page(url):
                     data.extend(chunk)
                     if len(data) > 6_000_000 or time.monotonic() - start > 22:
                         return 'over_budget', set()
+                if urlsplit(url).path == '/sitemap.xml':
+                    return 'ok', sitemap_links(bytes(data), url)
                 body = data.decode('utf8', errors='replace')
                 if re.search(r'<title[^>]*>\s*(Just a moment|Access denied|Attention required|Page not found|Robot Check)|id="challenge-form"', body, re.I):
                     return 'challenge_or_soft_error', set()
@@ -197,22 +224,35 @@ def observe(feed, reader=request_page):
                 if reader is request_page:
                     time.sleep(.35)
 
+    def read_registered(page):
+        state, links = get(page)
+        stamp = datetime.now(timezone.utc).isoformat()
+        extra = 'unused'
+        if state == 'ok' and host(page) in SITEMAP_HOSTS and not any(board_id(u) for u in links):
+            extra, xml = get(urljoin(page, '/sitemap.xml'))
+            if extra == 'ok':
+                links = links | xml
+                extra = f'{len(xml)} job IDs'
+        return state, links, stamp, extra
+
     urls = sorted({page for rows in mapping.values() for page, _ in rows}, key=lambda u: (hashlib.sha256(u.encode()).digest(), u))
     with ThreadPoolExecutor(max_workers=6) as pool:
-        pages = dict(zip(urls, pool.map(get, urls)))
+        pages = dict(zip(urls, pool.map(read_registered, urls)))
     return {key: [(page, board, *pages[page]) for page, board in rows] for key, rows in mapping.items()}
 
 
-def _check(page, board, state, links):
+def _check(page, board, state, links, observed_at=None, sitemap="unused"):
     candidates = sorted({board_id(u) for u in links if board_id(u)})
     delegated = page != board and any(matches(u, board) for u in links)
     ids = {posting_id(u) for u in links if
            (host(u) == host(page) or host(u) == host(board) or
             (board_id(board) and board_id(u) == board_id(board))) and
            (not board_id(u) or board_id(u) == board_id(board))} - {''}
-    receipt = dict(page=page, status=state, linked=delegated, boards=candidates[:12], visible_ids=len(ids))
+    receipt = dict(page=page, status=state, linked=delegated, boards=candidates[:12], visible_ids=len(ids),
+                   observed_at=observed_at, sitemap=sitemap)
     if state == 'external_redirect':
         receipt['redirect'] = clean(next(iter(links)))
+    receipt['expected_destination'] = clean(board)
     return receipt, ids
 
 
@@ -220,18 +260,23 @@ def reconcile(observation, jobs=None, complete=False, *, explicit_empty=False, n
     """Keep provider completion, employer delegation and visible inventory parity separate."""
     urls = [j.get('url') if isinstance(j, dict) else j.url for j in jobs or ()]
     seen = {posting_id(u) for u in urls if u}
-    valid = all(u and urlsplit(u).scheme in ('http','https') and host(u) for u in urls)
+    valid = all(u and urlsplit(u).scheme in ('http','https') and host(u) and not urlsplit(u).username for u in urls)
     valid = valid and len(set(urls)) == len(urls)
     checked = []
-    for page, board, state, links in observation:
-        row, ids = _check(page, board, state, links)
+    for page, board, state, links, *details in observation:
+        row, ids = _check(page, board, state, links, *details)
         if jobs is not None:
             row['unmatched_ids'] = len(ids - seen)
+            row['missing_id_sample'] = sorted(ids - seen)[:5]
+            row['same_site_destinations'] = sum(host(u)==host(page) for u in urls if u)
+            row['unparsed_urls'] = sum(not u or not posting_id(u) for u in urls)
             row['provider_only_ids'] = len(seen - ids - {''})
         if state not in ('ok','external_redirect'):
             evidence = 'unverified'
         elif jobs is not None and not valid:
             evidence = 'malformed_inventory'
+        elif board_id(board) and any(board_id(u) and board_id(u) != board_id(board) for u in urls):
+            evidence = 'board_changed'
         elif board_id(board) and row['boards'] and board_id(board) not in row['boards']:
             evidence = 'board_changed'
         elif ids and jobs is not None and ids == seen and len(ids) == len(urls):
@@ -242,7 +287,7 @@ def reconcile(observation, jobs=None, complete=False, *, explicit_empty=False, n
             evidence = 'partial_ids'
         elif row['linked']:
             evidence = 'delegated'
-        elif native and state == 'ok' and complete and urls:
+        elif native and state == 'ok' and complete and urls and not (row['boards'] and board_id(board) not in row['boards']):
             evidence = 'direct_collection'
         else:
             evidence = 'unverified'
@@ -250,7 +295,7 @@ def reconcile(observation, jobs=None, complete=False, *, explicit_empty=False, n
         checked.append(row)
     confirmed = bool(checked) and all(r['evidence'] in ('delegated', 'exact_ids','direct_collection') for r in checked)
     # Do not ingest a configured board after the employer explicitly points elsewhere.
-    changed = any(r['evidence']=='board_changed' for r in checked) or not checked
+    changed = any(r['evidence'] in ('board_changed','malformed_inventory') for r in checked) or not checked
     return dict(checked_at=datetime.now(timezone.utc).isoformat(), pages=checked, verified=confirmed, changed=changed,
                 closure_authority=bool(complete and confirmed and not changed and valid and (urls or explicit_empty)))
 
@@ -258,7 +303,7 @@ def reconcile(observation, jobs=None, complete=False, *, explicit_empty=False, n
 def summary(checks):
     result = {
         'checked': len(checks),
-        'employer_confirmed': sum(c['verified'] for c in checks.values()),
+        'employer_confirmed': sum(c['verified'] and c['provider_complete'] for c in checks.values()),
         'exact_id_sets': sum(bool(c['pages']) and all(p['evidence']=='exact_ids' for p in c['pages'])
                              for c in checks.values()),
         'held': sorted(k for k,c in checks.items() if not c['closure_authority']),
@@ -275,18 +320,14 @@ def verify(key, observations, rows, complete, *, empty=False, native=False, list
             check.update(closure_authority=False, listing_only=True)
     except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
         check = dict(pages=[], verified=False, changed=False, closure_authority=False, error=type(exc).__name__)
+    if not complete:
+        check['closure_authority'] = False
+    if check.get('changed'):
+        check['verified'] = False
     check['provider_complete'] = bool(complete)
     check['collected'] = len(rows)
-    check['description_missing'] = sum(not ((j.get('description') if isinstance(j,dict)
+    check['description_missing'] = sum(not str((j.get('description') if isinstance(j,dict)
                                          else getattr(j,'description',None)) or '').strip() for j in rows)
     check['undated'] = sum(not (j.get('posted_at') if isinstance(j,dict)
                                  else getattr(j,'posted_at',None)) for j in rows)
     return check
-
-
-if __name__ == '__main__':
-    import sys
-    for module in sys.argv[1:]:
-        result = {key: reconcile(obs) for key, obs in observe(module).items()}
-        Path(f'employer-{module}.json').write_text(json.dumps(result, indent=2))
-        print(module, len(result), 'routes, linked:', sum(x['verified'] for x in result.values()))

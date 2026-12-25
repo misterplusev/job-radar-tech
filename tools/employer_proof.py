@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from jobradar.employer import observe, verify, host
+from jobradar.employer import observe, verify, host, summary
 
 
 def records(feed):
@@ -68,9 +68,12 @@ def proof(feed):
         out.write_text(json.dumps(report, indent=2))
     if seen != set(snapshots):
         raise RuntimeError('Not all configured routes returned receipts')
-    with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
+    totals = summary(report)
+    with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as step:
         held = sum(not r['closure_authority'] for r in report.values())
-        print(f'{feed} — {len(seen)} routes attempted, {held} held. No publication.', file=summary)
+        print(f'{feed} — {len(seen)} routes attempted, {held} held. No publication.', file=step)
+        print('Exact ID sets:',totals['exact_id_sets'],file=step)
+        print('Review changed or missing routes:', totals['route_review'],file=step)
 
 
 if __name__ == '__main__':

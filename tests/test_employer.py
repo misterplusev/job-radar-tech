@@ -14,6 +14,12 @@ def check(*links, rows=ROWS, state='ok', complete=True, **kw):
 
 
 class Verification(unittest.TestCase):
+    def test_employer_sitemap_matches_only_same_domain_job_ids(self):
+        xml = b"<urlset><url><loc>https://example.org/jobs/one-123456</loc></url><url><loc>https://elsewhere.org/jobs/987654</loc></url></urlset>"
+        self.assertEqual(e.sitemap_links(xml, PAGE), {'https://example.org/jobs/one-123456'})
+        self.assertEqual(e.sitemap_links(b"<!DOCTYPE html>",PAGE),set())
+        self.assertFalse(check(BOARD, rows=[{'url':'https://jobs.ashbyhq.com/other/123456'}])['closure_authority'])
+
     def test_exact_registry_coverage(self):
         configured = {f'{p.source}:{p.provider_slug}' for p in build_providers(e.load('config/targets.json'))}
         routes = e.routes('providers')
