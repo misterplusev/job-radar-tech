@@ -331,6 +331,24 @@ def _is_recently_posted(posted_at: Optional[str]) -> bool:
     return now - timedelta(days=POSTED_DAYS_MAX) <= dt <= now
 
 
+def discovery_candidate(job: dict) -> bool:
+    # This exception applies only to a newly inserted requisition from Boston's
+    # own complete corporate inventory. A later touch is never a new posting.
+    origin=job.get('source_payload') or {}
+    return (MODULE_NAME == 'robotics' and job.get('company') == 'Boston Dynamics'
+            and job.get('ats') == 'workday' and job.get('is_active') is True
+            and not job.get('posted_at') and origin.get('provider_slug') == 'bostondynamics'
+            and str(origin.get('run_id') or '').endswith(':corporate')
+            and str(job.get('url') or '').startswith('https://bostondynamics.wd1.myworkdayjobs.com/Boston_Dynamics/')
+            and _is_recently_posted(job.get('scraped_at')))
+
+
+def recent_notification(job: dict) -> bool:
+    if job.get('date_basis') == 'discovery':
+        return discovery_candidate(job)
+    return _is_recently_posted(job.get('posted_at'))
+
+
 def _embed(job: dict) -> dict:
     description = " ".join((job.get("description") or "").split())
     if len(description) > 350:
@@ -352,6 +370,9 @@ def _embed(job: dict) -> dict:
         embed["fields"].insert(0, {"name": "Source", "value": str(ats)[:256], "inline": True})
     if MODULE["posted_field"] and job.get("posted_at"):
         embed["fields"].append({"name": "Posted", "value": str(job["posted_at"])[:256], "inline": True})
+    if job.get('date_basis') == 'discovery':
+        embed['fields'].append({'name':'First discovered (employer date unavailable)',
+                                'value':str(job['scraped_at'])[:10], 'inline':True})
     thumb = job.get("logo_url") if MODULE["payload_logo"] else _logo_url(job.get("company"))
     if thumb:
         embed["thumbnail"] = {"url": thumb}
@@ -398,10 +419,11 @@ def _split_relevant(jobs: List[dict]) -> tuple[List[dict], List[dict]]:
 def queue_new_jobs(url_base: str, key: str, new_jobs: List[dict], *, counts=None) -> int:
     """Persist intent BEFORE job upsert; conflicts preserve prior delivery state."""
     recent = [j for j in new_jobs if _is_recently_posted(j.get("posted_at"))]
+    discovered = [dict(j, date_basis='discovery') for j in new_jobs if discovery_candidate(j)]
     if counts is not None:
-        counts["no_date"] += sum(not j.get("posted_at") for j in new_jobs)
+        counts["no_date"] += sum(not j.get("posted_at") for j in new_jobs) - len(discovered)
         counts["old_or_invalid_date"] += sum(bool(j.get("posted_at")) for j in new_jobs) - len(recent)
-    recent, _suppressed = _split_relevant(recent)
+    recent, _suppressed = _split_relevant(recent + discovered)
     if counts is not None:
         counts["outside_domain"] += len(_suppressed)
     if DRY_RUN:
@@ -532,7 +554,7 @@ def notify_new_jobs(new_jobs: List[dict]) -> int:
                 break
             cursor = item["id"]
             job = item["payload"]
-            if MODULE["expire_old_postings"] and not _is_recently_posted(job.get("posted_at")):
+            if MODULE["expire_old_postings"] and not recent_notification(job):
                 _ack_notifications(url_base, key, [item["id"]], "expired")
                 continue
             # An interrupted queue-before-upsert must never announce an unsaved job.
