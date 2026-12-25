@@ -135,6 +135,7 @@ def _ingest_supabase() -> int:
                                    receipt.get("error") or receipt.get("detail_note", ""), trigger=manifest["trigger"])
             except Exception as exc:
                 failures.append(f"telemetry:{label}")
+                checks[label]["closure_authority"] = False
                 receipt["telemetry_error"] = type(exc).__name__
             else:
                 if receipt["complete"] and checks[label]["closure_authority"]:

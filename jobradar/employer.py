@@ -232,6 +232,8 @@ def reconcile(observation, jobs=None, complete=False, *, explicit_empty=False, n
             evidence = 'unverified'
         elif jobs is not None and not valid:
             evidence = 'malformed_inventory'
+        elif board_id(board) and row['boards'] and board_id(board) not in row['boards']:
+            evidence = 'board_changed'
         elif ids and jobs is not None and ids == seen and len(ids) == len(urls):
             evidence = 'exact_ids'
         elif ids and jobs is not None and ids - seen:
@@ -242,8 +244,6 @@ def reconcile(observation, jobs=None, complete=False, *, explicit_empty=False, n
             evidence = 'delegated'
         elif native and state == 'ok' and complete and urls:
             evidence = 'direct_collection'
-        elif board_id(board) and row['boards']:
-            evidence = 'board_changed'
         else:
             evidence = 'unverified'
         row['evidence'] = evidence
