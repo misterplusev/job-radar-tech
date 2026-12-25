@@ -157,9 +157,15 @@ def posting_id(url):
 def parse_page(html, url):
     soup = BeautifulSoup(html, 'html.parser')
     links = {url}
+    talent_ids = set()
     for node in soup.select('a[href], iframe[src], script[src], [data-href]'):
         if host(url) in ('msgknicks.com','msgrangers.com') and node.name == 'a':
+            # Each signup has a heading link and a separate application CTA.
+            # Ignore both links for that ID, just as the MSG adapter does.
             if node.get_text(' ', strip=True).lower() in ('join our network','join our talent community'):
+                ident = posting_id(urljoin(url, node.get('href') or ''))
+                if ident:
+                    talent_ids.add(ident)
                 continue
         raw = node.get('href') or node.get('src') or node.get('data-href')
         if not raw:
@@ -175,6 +181,8 @@ def parse_page(html, url):
                             html.replace(r'\/', '/')))
     for match in re.finditer(r'(?:boards-api\.greenhouse\.io/v1/boards/|boards\.greenhouse\.io/embed/job_board[^"<> ]{0,80}?[?&]for=)([\w.-]+)', html, re.I):
         links.add('https://job-boards.greenhouse.io/' + match[1])
+    if talent_ids:
+        return {u for u in links if posting_id(u) not in talent_ids}
     return links
 
 
@@ -212,8 +220,12 @@ def request_page(url):
     return 'redirect_limit', set()
 
 
-def observe(feed, reader=request_page):
+def observe(feed, reader=request_page, *, only=None):
     mapping = routes(feed)
+    if only is not None:
+        if not only or not set(only) <= mapping.keys():
+            raise ValueError('Unknown employer evidence target')
+        mapping = {k: mapping[k] for k in only}
     locks = defaultdict(Lock)
     blocked = set()
 

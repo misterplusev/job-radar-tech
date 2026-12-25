@@ -15,7 +15,7 @@ def check(*links, rows=ROWS, state='ok', complete=True, **kw):
 
 class Verification(unittest.TestCase):
     def test_msg_talent_signup_does_not_count_as_an_opening(self):
-        links=e.parse_page('<a href="/?gh_jid=921331">Join our Network</a><a href="/?gh_jid=912345">Analyst</a>',
+        links=e.parse_page('<a href="/?gh_jid=921331">Join our Network</a><a href="/details?gh_jid=921331">Apply</a><a href="/?gh_jid=912345">Analyst</a>',
                            'https://www.msgrangers.com/jobs/')
         self.assertEqual({e.posting_id(x) for x in links}-{""},{"912345"})
 
@@ -90,6 +90,12 @@ class Verification(unittest.TestCase):
                              '<a href="https://cdn.example.org/ee671819-5527-4582-ae76-9b4353185803">video</a>',PAGE)
         self.assertTrue(check(*links)['closure_authority'])
         self.assertEqual(check(*links)['pages'][0]['visible_ids'],0)
+
+    def test_unknown_recheck_scope_fails_before_request(self):
+        reader=Mock()
+        with self.assertRaises(ValueError):
+            e.observe('providers',reader,only=['https://example.com/'])
+        reader.assert_not_called()
 
     def test_host_cooldown_does_not_retry_or_block_other_hosts(self):
         reader = Mock(return_value=('http_429',set()))

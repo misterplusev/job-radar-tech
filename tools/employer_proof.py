@@ -11,11 +11,13 @@ sys.path.insert(0, str(ROOT))
 from jobradar.employer import observe, verify, host, summary
 
 
-def records(feed):
+def records(feed, only=None):
     if feed == 'teams':
         sys.path.insert(0, str(ROOT / 'sports_teams'))
         import live_refresh as teams
         sources = teams.build_sources(SimpleNamespace(ROOT=ROOT/'sports_teams'))
+        if only:
+            sources = {k:sources[k] for k in only}
         def read(item):
             key, config = item
             r = teams.fetch_source(config)
@@ -43,12 +45,16 @@ def records(feed):
 
 
 def proof(feed):
-    snapshots = observe(feed)
+    chosen = os.environ.get('TEAM_ROUTES','').strip()
+    only = list(dict.fromkeys(v.strip() for v in chosen.split(',') if v.strip())) if chosen else None
+    if chosen and (feed != 'teams' or not only):
+        raise ValueError('Invalid team recheck')
+    snapshots = observe(feed, only=only)
     report = {k: dict(verify(k,snapshots,[],False), collection='not_observed') for k,v in snapshots.items()}
     out = ROOT / ('employer-' + feed + '.json')
     out.write_text(json.dumps(report, indent=2))
     seen = set()
-    for key, rows, state, empty in records(feed):
+    for key, rows, state, empty in records(feed,only):
         if key in seen or key not in snapshots:
             raise ValueError('Unexpected route ' + key)
         seen.add(key)
