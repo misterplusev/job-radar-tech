@@ -2,7 +2,7 @@ name: Employer evidence (read-only)
 on:
   push:
     branches: [codex/employer-verification]
-    paths: [jobradar/employer.py, config/employer_pages.json, sportsbook/employer_pages.json, .github/workflows/employer-proof.yml, tools/employer_proof.py]
+    paths: [.github/workflows/employer-proof.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +28,8 @@ jobs:
         run: pip install -r sportsbook/scripts/requirements.txt
       - if: matrix.feed == 'teams'
         run: pip install -r sports_teams/requirements.txt
+      - if: matrix.feed == 'sportsbook'
+        run: python -m playwright install --with-deps chromium
       - run: python tools/employer_proof.py ${{ matrix.feed }}
       - if: always()
         uses: actions/upload-artifact@v4

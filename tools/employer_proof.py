@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from jobradar.employer import observe, reconcile, host
+from jobradar.employer import observe, verify, host
 
 
 def records(feed):
@@ -36,15 +36,15 @@ def records(feed):
             try:
                 rows = fetch_provider(p, 'employer-proof', timeout=240 if p.source=='amazon' else 145)
             except Exception as exc:
-                print(name, 'failed:', type(exc).__name__, flush=True)
+                print(name, 'failed:', type(exc).__name__, str(exc)[:240] if p.source == 'pinpoint' else '', flush=True)
                 yield name, [], 'error', False
             else:
-                yield name, rows, 'success', False
+                yield name, rows, 'success', not rows and p.source == 'greenhouse'
 
 
 def proof(feed):
     snapshots = observe(feed)
-    report = {k: dict(reconcile(v), collection='not_observed') for k,v in snapshots.items()}
+    report = {k: dict(verify(k,snapshots,[],False), collection='not_observed') for k,v in snapshots.items()}
     out = ROOT / ('employer-' + feed + '.json')
     out.write_text(json.dumps(report, indent=2))
     seen = set()
@@ -53,7 +53,10 @@ def proof(feed):
             raise ValueError('Unexpected route ' + key)
         seen.add(key)
         complete = state == 'success' or (state == 'empty' and empty)
-        receipt = reconcile(snapshots[key], rows, complete, explicit_empty=empty)
+        corporate = key == 'workday:bostondynamics' and any(j.run_id.endswith(':corporate') for j in rows)
+        partial = corporate or any(getattr(j,'employer_index',False) for j in rows)
+        native = key in ('teamtailor:moove', 'official:49ers', 'FanDuel', 'DraftKings', 'Dabble', "Bally's Corporation")
+        receipt = verify(key, snapshots, rows, complete, empty=empty, native=native, listing_only=partial)
         def field(job, name):
             return job.get(name) if isinstance(job,dict) else getattr(job,name,None)
         receipt.update(collection=state, collected=len(rows),

@@ -83,6 +83,9 @@ def _ingest_supabase() -> int:
             raise RuntimeError("No providers configured")
         manifest["expected_providers"] = len(providers)
         all_jobs, failures, empty_providers = [], [], []
+        from jobradar import employer
+        observations = employer.observe('tech')
+        checks = {}
         verified_sources = set()
         for provider in providers:
             label = f"{provider.source}:{provider.provider_slug}"
@@ -100,6 +103,15 @@ def _ingest_supabase() -> int:
                                    untitled_at_source=len(partial.untitled))
                     receipt["detail_note"] = (f"{len(retained)} exact same-source stored titles retained; "
                                               f"{unresolved} unresolved records")
+                corporate = receipt.get("closure_authority") is False
+                check = employer.verify(label, observations, jobs, not unresolved,
+                                        native=provider.source == "teamtailor",
+                                        empty=not jobs and provider.source == "greenhouse",
+                                        listing_only=corporate)
+                checks[label] = check
+                receipt["employer"] = check
+                if check["changed"]:
+                    raise ValueError("Employer routes changed or not registered. Board quarantined.")
                 all_jobs.extend(jobs)
                 if unresolved:
                     failures.append(label)
@@ -111,6 +123,10 @@ def _ingest_supabase() -> int:
                 failures.append(label)
                 receipt.update(status="error", job_count=0, complete=False, error=safe_error(exc)[:1200])
                 print(f"  [{label}] ERROR: {type(exc).__name__}: {safe_error(exc)[:300]}", flush=True)
+            if label not in checks:
+                checks[label] = employer.verify(label, observations, [], False)
+                receipt["employer"] = checks[label]
+            receipt["closure_authority"] = False
             receipt["seconds"] = round(time.monotonic() - started, 2)
             receipt["finished_at"] = now_iso()
             manifest["providers"].append(receipt)
@@ -121,21 +137,23 @@ def _ingest_supabase() -> int:
                 failures.append(f"telemetry:{label}")
                 receipt["telemetry_error"] = type(exc).__name__
             else:
-                if receipt["complete"]:
+                if receipt["complete"] and checks[label]["closure_authority"]:
+                    receipt["closure_authority"] = True
                     identity = (provider.source, provider.provider_slug)
                     if not receipt["job_count"]:
                         empty_providers.append(identity)
                     verified_sources.add(identity)
             save()
+        manifest["employer_verification"] = employer.summary(checks)
         manifest["collected_jobs"] = len(all_jobs)
         if not all_jobs and failures:
             raise RuntimeError("No jobs collected and at least one provider failed")
-        manifest["publish"] = publish.publish(all_jobs, allow_deactivate=not failures,
+        manifest["publish"] = publish.publish(all_jobs, allow_deactivate=False,
                                              empty_providers=empty_providers, verified_sources=verified_sources)
         if failures:
             manifest["status"] = "degraded"
             raise RuntimeError(f"Partial scrape: {len(failures)} failures: " + ", ".join(failures))
-        manifest["status"] = "healthy"
+        manifest["status"] = "degraded" if manifest["employer_verification"]["held"] else "healthy"
         return 0
     except Exception as exc:
         if manifest["status"] != "degraded":

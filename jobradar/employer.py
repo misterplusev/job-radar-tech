@@ -36,11 +36,12 @@ def routes(feed):
             for key in team['source_keys']:
                 links = [r for r in team['routes'] if r.get('source_key') == key]
                 if key == 'official:49ers':
-                    links = [{'board_url': team['official_entry_url']}]
+                    links = [{'board_url': 'https://www.49ers.com/employment/'}]
                 if not links:
                     raise ValueError(f'Missing team route {key}')
                 for r in links:
-                    out[key].add((r.get('official_page') or team['official_entry_url'], r['board_url']))
+                    page = r.get('official_page') or team['official_entry_url']
+                    out[key].add((page, r['board_url']))
     elif feed == 'sportsbook':
         for name, (page, board) in load('sportsbook/employer_pages.json').items():
             out[name].add((page, board))
@@ -95,7 +96,8 @@ def normalized(url):
 
 def matches(link, board):
     if board_id(board):
-        return board_id(link) == board_id(board)
+        # A link to one job does not delegate a complete inventory.
+        return board_id(link) == board_id(board) and not posting_id(link)
     if normalized(link) != normalized(board):
         return False
     # Some platforms distinguish boards by a query value on the same host/path.
@@ -114,7 +116,9 @@ def posting_id(url):
     if m:
         return m[1]
     m = re.search(r'/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:/apply|/application)?/?$', p.path, re.I)
-    if m and '/jobboard/' not in p.path.lower():
+    if m and (host(url) in ('jobs.ashbyhq.com','jobs.lever.co') or
+              (host(url).endswith('.pinpointhq.com') and '/postings/' in p.path) or
+              (host(url).endswith('skydio.com') and '/careers/' in p.path)):
         return m[1].lower()
     return ''
 
@@ -135,6 +139,8 @@ def parse_page(html, url):
     # Include explicit ATS URLs in embedded page state. Never navigate to them automatically.
     links.update(re.findall(r'https://(?:jobs\.(?:ashbyhq\.com|lever\.co)|(?:job-)?boards\.greenhouse\.io)/[\w./?=%&-]+',
                             html.replace(r'\/', '/')))
+    for match in re.finditer(r'(?:boards-api\.greenhouse\.io/v1/boards/|boards\.greenhouse\.io/embed/job_board[^"<> ]{0,80}?[?&]for=)([\w.-]+)', html, re.I):
+        links.add('https://job-boards.greenhouse.io/' + match[1])
     return links
 
 
@@ -200,38 +206,82 @@ def observe(feed, reader=request_page):
 def _check(page, board, state, links):
     candidates = sorted({board_id(u) for u in links if board_id(u)})
     delegated = page != board and any(matches(u, board) for u in links)
-    ids = {posting_id(u) for u in links if not board_id(u) or board_id(u) == board_id(board)} - {''}
+    ids = {posting_id(u) for u in links if
+           (host(u) == host(page) or host(u) == host(board) or
+            (board_id(board) and board_id(u) == board_id(board))) and
+           (not board_id(u) or board_id(u) == board_id(board))} - {''}
     receipt = dict(page=page, status=state, linked=delegated, boards=candidates[:12], visible_ids=len(ids))
     if state == 'external_redirect':
         receipt['redirect'] = clean(next(iter(links)))
     return receipt, ids
 
 
-def reconcile(observation, jobs=None, complete=False, *, explicit_empty=False):
+def reconcile(observation, jobs=None, complete=False, *, explicit_empty=False, native=False):
     """Keep provider completion, employer delegation and visible inventory parity separate."""
     urls = [j.get('url') if isinstance(j, dict) else j.url for j in jobs or ()]
     seen = {posting_id(u) for u in urls if u}
+    valid = all(u and urlsplit(u).scheme in ('http','https') and host(u) for u in urls)
+    valid = valid and len(set(urls)) == len(urls)
     checked = []
     for page, board, state, links in observation:
         row, ids = _check(page, board, state, links)
         if jobs is not None:
             row['unmatched_ids'] = len(ids - seen)
             row['provider_only_ids'] = len(seen - ids - {''})
-        if ids and jobs is not None and ids == seen and len(ids) == len(urls):
+        if state not in ('ok','external_redirect'):
+            evidence = 'unverified'
+        elif jobs is not None and not valid:
+            evidence = 'malformed_inventory'
+        elif ids and jobs is not None and ids == seen and len(ids) == len(urls):
             evidence = 'exact_ids'
         elif ids and jobs is not None and ids - seen:
             evidence = 'disagreement'
+        elif ids and jobs is not None:
+            evidence = 'partial_ids'
         elif row['linked']:
             evidence = 'delegated'
+        elif native and state == 'ok' and complete and urls:
+            evidence = 'direct_collection'
         elif board_id(board) and row['boards']:
             evidence = 'board_changed'
         else:
             evidence = 'unverified'
         row['evidence'] = evidence
         checked.append(row)
-    confirmed = bool(checked) and all(r['evidence'] in ('delegated', 'exact_ids') for r in checked)
-    return dict(checked_at=datetime.now(timezone.utc).isoformat(), pages=checked, verified=confirmed,
-                closure_authority=bool(complete and confirmed and (urls or explicit_empty)))
+    confirmed = bool(checked) and all(r['evidence'] in ('delegated', 'exact_ids','direct_collection') for r in checked)
+    # Do not ingest a configured board after the employer explicitly points elsewhere.
+    changed = any(r['evidence']=='board_changed' for r in checked) or not checked
+    return dict(checked_at=datetime.now(timezone.utc).isoformat(), pages=checked, verified=confirmed, changed=changed,
+                closure_authority=bool(complete and confirmed and not changed and valid and (urls or explicit_empty)))
+
+
+def summary(checks):
+    result = {
+        'checked': len(checks),
+        'employer_confirmed': sum(c['verified'] for c in checks.values()),
+        'exact_id_sets': sum(bool(c['pages']) and all(p['evidence']=='exact_ids' for p in c['pages'])
+                             for c in checks.values()),
+        'held': sorted(k for k,c in checks.items() if not c['closure_authority']),
+        'route_review': sorted(k for k,c in checks.items() if c['changed']),
+    }
+    print('[EMPLOYER]', json.dumps(result), flush=True)
+    return result
+
+
+def verify(key, observations, rows, complete, *, empty=False, native=False, listing_only=False):
+    try:
+        check = reconcile(observations.get(key, []), rows, complete, explicit_empty=empty, native=native)
+        if listing_only:
+            check.update(closure_authority=False, listing_only=True)
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+        check = dict(pages=[], verified=False, changed=False, closure_authority=False, error=type(exc).__name__)
+    check['provider_complete'] = bool(complete)
+    check['collected'] = len(rows)
+    check['description_missing'] = sum(not ((j.get('description') if isinstance(j,dict)
+                                         else getattr(j,'description',None)) or '').strip() for j in rows)
+    check['undated'] = sum(not (j.get('posted_at') if isinstance(j,dict)
+                                 else getattr(j,'posted_at',None)) for j in rows)
+    return check
 
 
 if __name__ == '__main__':
