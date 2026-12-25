@@ -5,6 +5,7 @@ import os, json, sys, time, re
 import requests
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from jobradar.workday_cooldown import active,record
+from jobradar.iso_time import read_timestamp
 
 def rest(table,data=None,params=None):
     base=os.environ['SUPABASE_URL'].rstrip('/')
@@ -41,7 +42,7 @@ def main():
     mode,feed=sys.argv[1:3]
     if mode in ('prepare','deadlines','refusals'):
         items=rest('job_host_cooldowns',params={'select':'host,reason,retry_not_before','retry_not_before':'gt.'+datetime.now(timezone.utc).isoformat()})
-        prior=[dict(host=e['host'],reason=e['reason'],until=datetime.fromisoformat(e['retry_not_before']).timestamp()) for e in items]
+        prior=[dict(host=e['host'],reason=e['reason'],until=read_timestamp(e['retry_not_before']).timestamp()) for e in items]
         (root/'previous.json').write_text(json.dumps(prior))
         if mode=='deadlines':
             allowed={r['host'] for r in json.loads((work/'runtime/verification/full-browser-catalog.json').read_text())}
